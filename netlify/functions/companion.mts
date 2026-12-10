@@ -23,7 +23,7 @@ export default async (req: Request, _ctx: Context) => {
   const apiKey = own || shared;
   if (!apiKey) return json({ error: "Server missing Gemini key" }, 500);
 
-  const model = clean(Netlify.env.get("GEMINI_MODEL")) || "gemini-2.5-flash";
+  const model = clean(Netlify.env.get("GEMINI_MODEL")) || "gemini-3.5-flash-lite";
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
