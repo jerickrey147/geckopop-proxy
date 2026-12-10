@@ -43,7 +43,6 @@ export default async (req: Request, _ctx: Context) => {
   const data: any = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    // Visible in Netlify function logs. Never logs the full key.
     console.error("Gemini failed", JSON.stringify({
       status: res.status,
       model,
@@ -62,5 +61,3 @@ export default async (req: Request, _ctx: Context) => {
     data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
   return json({ text: text.trim() });
 };
-
-export const config: Config = { path: undefined };
