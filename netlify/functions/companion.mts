@@ -1,84 +1,66 @@
-interface CompanionBody {
-  prompt?: string;
-  vibe?: string;
-}
+import type { Config, Context } from "@netlify/functions";
 
-export default async (req: Request): Promise<Response> => {
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Use POST for /companion" }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
+const clean = (v: string | undefined) =>
+  (v ?? "").trim().replace(/^["']|["']$/g, "").trim();
 
-  try {
-    const rawKey = process.env.GEMINI_API_KEY;
-    const apiKey = rawKey?.trim().replace(/^["']|["']$/g, "");
-    if (!apiKey) {
-      return new Response(
-        JSON.stringify({ error: "GEMINI_API_KEY is not configured" }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
-      );
-    }
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 
-    const body = (await req.json()) as CompanionBody;
-    const prompt = (body.prompt ?? "").trim();
-    const vibe = (body.vibe ?? "Friendly Gecko").trim();
+export default async (req: Request, _ctx: Context) => {
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-    if (!prompt) {
-      return new Response(JSON.stringify({ error: "Prompt is required" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
+  let body: { prompt?: string; vibe?: string } = {};
+  try { body = await req.json(); } catch { /* handled below */ }
+  const prompt = (body.prompt ?? "").trim();
+  const vibe = (body.vibe ?? "Friendly Gecko").trim();
+  if (!prompt) return json({ error: "prompt is required" }, 400);
 
-    const geminiUrl =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
+  const own = clean(Netlify.env.get("GECKOPOP_GEMINI_KEY"));
+  const shared = clean(Netlify.env.get("GEMINI_API_KEY"));
+  const apiKey = own || shared;
+  if (!apiKey) return json({ error: "Server missing Gemini key" }, 500);
 
-    const geminiRes = await fetch(geminiUrl, {
+  const model = clean(Netlify.env.get("GEMINI_MODEL")) || "gemini-2.5-flash";
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [
-            {
-              text: `You are GeckoPop, a helpful Solana mobile companion app mascot. Keep replies concise and match the "${vibe}" vibe. Do not execute trades or give financial guarantees.`,
-            },
-          ],
+          parts: [{ text: `You are GeckoPop, a crypto companion gecko. Vibe: ${vibe}. Keep replies short.` }],
         },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: prompt }],
-          },
-        ],
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
       }),
-    });
+      signal: AbortSignal.timeout(25_000),
+    },
+  );
 
-    const data = await geminiRes.json();
-    if (!geminiRes.ok) {
-      return new Response(
-        JSON.stringify({ error: "Gemini request failed", details: data }),
-        { status: geminiRes.status, headers: { "Content-Type": "application/json" } }
-      );
-    }
+  const data: any = await res.json().catch(() => ({}));
 
-    const replyText =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ??
-      "GeckoPop is listening!";
-
-    return new Response(JSON.stringify({ reply: replyText }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown companion error";
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+  if (!res.ok) {
+    // Visible in Netlify function logs. Never logs the full key.
+    console.error("Gemini failed", JSON.stringify({
+      status: res.status,
+      model,
+      keySource: own ? "GECKOPOP_GEMINI_KEY" : "GEMINI_API_KEY",
+      keyLen: apiKey.length,
+      keyPrefix: apiKey.slice(0, 3),
+      keySuffix: apiKey.slice(-2),
+      gatewayBaseUrlSet: !!Netlify.env.get("GOOGLE_GEMINI_BASE_URL"),
+      gatewayKeyPresent: !!Netlify.env.get("NETLIFY_AI_GATEWAY_KEY"),
+      body: data,
+    }));
+    return json({ error: "Gemini request failed", details: data }, res.status);
   }
+
+  const text: string =
+    data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
+  return json({ text: text.trim() });
 };
+
+export const config: Config = { path: undefined };
